@@ -45,7 +45,7 @@ class AddAddressCommand extends Command
         $this->addOption('street', null, InputOption::VALUE_REQUIRED, 'Street');
         $this->addOption('city', null, InputOption::VALUE_REQUIRED, 'City');
         $this->addOption('postcode', null, InputOption::VALUE_REQUIRED, 'Postcode');
-        $this->addOption('region', null, InputOption::VALUE_REQUIRED, 'Region ID or name');
+        $this->addOption('region', null, InputOption::VALUE_REQUIRED, 'Region ID, code or name');
         $this->addOption('country', null, InputOption::VALUE_REQUIRED, 'Country ID (ISO 3166-1 alpha-2)');
         $this->addOption('telephone', null, InputOption::VALUE_REQUIRED, 'Telephone');
         $this->addOption('company', null, InputOption::VALUE_REQUIRED, 'Company');
@@ -190,7 +190,11 @@ class AddAddressCommand extends Command
             return;
         }
 
-        $regionId = $this->findRegionId($countryId, 'default_name', $region);
+        $regionId = $this->findRegionId($countryId, 'code', strtoupper($region));
+        if ($regionId === 0) {
+            $regionId = $this->findRegionId($countryId, 'default_name', $region);
+        }
+
         if ($regionId > 0) {
             $address->setRegionId($regionId);
             return;
