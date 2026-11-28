@@ -5,6 +5,7 @@ namespace Yireo\CustomerCommands\Console;
 
 use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
+use Magento\Customer\Model\Config\Share;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Model\StoreManagerInterface;
@@ -16,7 +17,8 @@ class CustomerResolver
 {
     public function __construct(
         private readonly CustomerRepositoryInterface $customerRepository,
-        private readonly StoreManagerInterface $storeManager
+        private readonly StoreManagerInterface $storeManager,
+        private readonly Share $shareConfig
     ) {
     }
 
@@ -33,13 +35,18 @@ class CustomerResolver
             || !$this->isEmpty($input->getOption('customer_email'));
     }
 
+    public function hasWebsiteInput(InputInterface $input): bool
+    {
+        return !$this->isEmpty($input->getOption('website'));
+    }
+
     /**
      * @throws LocalizedException
      */
     public function resolve(InputInterface $input): CustomerInterface
     {
-        $customerId = $input->getOption('customer_id');
-        $customerEmail = $input->getOption('customer_email');
+        $customerId = $this->trim($input->getOption('customer_id'));
+        $customerEmail = $this->trim($input->getOption('customer_email'));
 
         if ($this->isEmpty($customerId) && $this->isEmpty($customerEmail)) {
             throw new LocalizedException(__('Please supply either customer ID or email'));
@@ -59,7 +66,10 @@ class CustomerResolver
             throw new LocalizedException(__('Unable to load customer'));
         }
 
-        if ($websiteId !== null && (int)$customer->getWebsiteId() !== $websiteId) {
+        if ($websiteId !== null
+            && $this->shareConfig->isWebsiteScope()
+            && (int)$customer->getWebsiteId() !== $websiteId
+        ) {
             throw new LocalizedException(__('Unable to load customer'));
         }
 
@@ -103,7 +113,7 @@ class CustomerResolver
         }
 
         try {
-            return (int)$this->storeManager->getWebsite((string)$website)->getId();
+            return (int)$this->storeManager->getWebsite($this->trim($website))->getId();
         } catch (NoSuchEntityException $e) {
             throw new LocalizedException(__('Unknown website "%1"', (string)$website));
         }
@@ -111,6 +121,11 @@ class CustomerResolver
 
     private function isEmpty(mixed $value): bool
     {
-        return $value === null || $value === false || trim((string)$value, " \f\n\r\t\v\x00") === '';
+        return $value === null || $value === false || $this->trim($value) === '';
+    }
+
+    private function trim(mixed $value): string
+    {
+        return is_scalar($value) ? trim((string)$value, " \f\n\r\t\v\x00") : '';
     }
 }

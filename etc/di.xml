@@ -15,6 +15,7 @@
         <arguments>
             <argument name="customerRepository" xsi:type="object">Magento\Customer\Api\CustomerRepositoryInterface\Proxy</argument>
             <argument name="storeManager" xsi:type="object">Magento\Store\Model\StoreManagerInterface\Proxy</argument>
+            <argument name="shareConfig" xsi:type="object">Magento\Customer\Model\Config\Share\Proxy</argument>
         </arguments>
     </type>
 
