@@ -57,6 +57,11 @@ final class OutputSanitizerTest extends TestCase
             'null byte and del' => ["Foo\x00\x7fBar", 'FooBar'],
             'c1 control' => ["Foo\xc2\x9bBar", 'FooBar'],
             'single escape' => ["Foo\x1bcBar", 'FooBar'],
+            'boolean true' => [true, '1'],
+            'float' => [1.5, '1.5'],
+            'object' => [new \stdClass(), ''],
+            '8-bit csi' => ["Foo\xc2\x9b2JBar", 'Foo2JBar'],
+            'only control characters' => ["\x00\x1b[2J\r\n", ''],
         ];
     }
 }

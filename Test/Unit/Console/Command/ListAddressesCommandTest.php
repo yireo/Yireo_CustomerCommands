@@ -9,10 +9,12 @@ use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\AddressInterface;
 use Magento\Customer\Api\Data\AddressSearchResultsInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
+use Magento\Customer\Model\Config\Share;
 use Magento\Framework\Api\SearchCriteria;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\App\State;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Store\Api\Data\WebsiteInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -165,6 +167,52 @@ final class ListAddressesCommandTest extends TestCase
         $this->assertStringNotContainsString("\x1b]8;", $display);
     }
 
+    public function testRendersEmptyStreetWhenAddressHasNoStreet(): void
+    {
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer(42));
+        $this->setAddresses([$this->createAddress(11, null, 'Utrecht', '3511 AA', 'NL')]);
+
+        $commandTester = $this->createCommandTester();
+
+        $this->assertSame(Command::SUCCESS, $commandTester->execute(['--customer_id' => '42']));
+        $this->assertMatchesRegularExpression(
+            '/\|\s*11\s*\|\s*Jane\s*\|\s*Doe\s*\|\s*\|\s*Utrecht\s*\|/',
+            $commandTester->getDisplay()
+        );
+    }
+
+    public function testLoadsCustomerByEmailInWebsite(): void
+    {
+        $website = $this->createStub(WebsiteInterface::class);
+        $website->method('getId')->willReturn(3);
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->expects($this->once())->method('getWebsite')->with('second')->willReturn($website);
+        $customer = $this->createStub(CustomerInterface::class);
+        $customer->method('getId')->willReturn(7);
+        $customer->method('getWebsiteId')->willReturn(3);
+        $this->customerRepository->expects($this->once())->method('get')->with('jane@example.com', 3)
+            ->willReturn($customer);
+        $this->searchCriteriaBuilder->expects($this->once())->method('addFilter')->with('parent_id', 7);
+        $this->setAddresses([]);
+
+        $shareConfig = $this->createStub(Share::class);
+        $shareConfig->method('isWebsiteScope')->willReturn(true);
+        $command = new ListAddressesCommand(
+            $this->addressRepository,
+            $this->searchCriteriaBuilder,
+            new CustomerResolver($this->customerRepository, $storeManager, $shareConfig),
+            new OutputSanitizer(),
+            $this->state
+        );
+
+        $statusCode = (new CommandTester($command))->execute([
+            '--customer_email' => 'jane@example.com',
+            '--website' => 'second',
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $statusCode);
+    }
+
     public function testRunsInAdminhtmlArea(): void
     {
         $this->customerRepository->method('getById')
@@ -182,7 +230,11 @@ final class ListAddressesCommandTest extends TestCase
         return new ListAddressesCommand(
             $this->addressRepository,
             $this->searchCriteriaBuilder,
-            new CustomerResolver($this->customerRepository, $this->createStub(StoreManagerInterface::class)),
+            new CustomerResolver(
+                $this->customerRepository,
+                $this->createStub(StoreManagerInterface::class),
+                $this->createStub(Share::class)
+            ),
             new OutputSanitizer(),
             $this->state
         );
@@ -202,9 +254,9 @@ final class ListAddressesCommandTest extends TestCase
     }
 
     /**
-     * @param string[] $street
+     * @param string[]|null $street
      */
-    private function createAddress(int $id, array $street, string $city, string $postcode, string $countryId): AddressInterface
+    private function createAddress(int $id, ?array $street, string $city, string $postcode, string $countryId): AddressInterface
     {
         $address = $this->createStub(AddressInterface::class);
         $address->method('getId')->willReturn($id);

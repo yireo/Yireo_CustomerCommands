@@ -9,6 +9,7 @@ use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\AddressInterface;
 use Magento\Customer\Api\Data\AddressInterfaceFactory;
 use Magento\Customer\Api\Data\CustomerInterface;
+use Magento\Customer\Model\Config\Share;
 use Magento\Customer\Api\Data\RegionInterface;
 use Magento\Customer\Api\Data\RegionInterfaceFactory;
 use Magento\Directory\Model\ResourceModel\Region\Collection as RegionCollection;
@@ -205,7 +206,7 @@ final class AddAddressCommandTest extends TestCase
     public function testLooksUpRegionIdByName(): void
     {
         $this->customerRepository->method('getById')->willReturn($this->createCustomer());
-        $this->setRegionCollections([$this->createRegionCollection(57)]);
+        $this->setRegionCollections([$this->createRegionCollection(0), $this->createRegionCollection(57)]);
         $this->expectAddressToBeSaved();
 
         $statusCode = $this->createCommandTester()->execute([
@@ -215,14 +216,21 @@ final class AddAddressCommandTest extends TestCase
         ]);
 
         $this->assertSame(Command::SUCCESS, $statusCode);
-        $this->assertSame([['country_id' => ['eq' => 'US'], 'default_name' => ['eq' => 'Texas']]], $this->regionFilters);
+        $this->assertSame([
+            ['country_id' => ['eq' => 'US'], 'code' => ['eq' => 'TEXAS']],
+            ['country_id' => ['eq' => 'US'], 'default_name' => ['eq' => 'Texas']],
+        ], $this->regionFilters);
         $this->assertSame(57, $this->addressData['regionId']);
     }
 
     public function testRejectsUnknownRegionNameForCountryWithRegions(): void
     {
         $this->customerRepository->method('getById')->willReturn($this->createCustomer());
-        $this->setRegionCollections([$this->createRegionCollection(0), $this->createRegionCollection(0, 65)]);
+        $this->setRegionCollections([
+            $this->createRegionCollection(0),
+            $this->createRegionCollection(0),
+            $this->createRegionCollection(0, 65),
+        ]);
         $this->addressRepository->expects($this->never())->method('save');
         $this->setAddressFactory();
 
@@ -236,7 +244,11 @@ final class AddAddressCommandTest extends TestCase
     public function testKeepsRegionNameAsTextForCountryWithoutRegions(): void
     {
         $this->customerRepository->method('getById')->willReturn($this->createCustomer());
-        $this->setRegionCollections([$this->createRegionCollection(0), $this->createRegionCollection(0, 0)]);
+        $this->setRegionCollections([
+            $this->createRegionCollection(0),
+            $this->createRegionCollection(0),
+            $this->createRegionCollection(0, 0),
+        ]);
         $this->expectAddressToBeSaved();
 
         $region = $this->createMock(RegionInterface::class);
@@ -252,6 +264,103 @@ final class AddAddressCommandTest extends TestCase
         $this->assertSame(Command::SUCCESS, $statusCode);
         $this->assertArrayNotHasKey('regionId', $this->addressData);
         $this->assertSame($region, $this->addressData['region']);
+    }
+
+    public function testLooksUpRegionIdByCode(): void
+    {
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer());
+        $this->setRegionCollections([$this->createRegionCollection(57)]);
+        $this->expectAddressToBeSaved();
+
+        $statusCode = $this->createCommandTester()->execute([
+            '--customer_id' => '42',
+            '--region' => 'tx',
+            '--country' => 'us',
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $statusCode);
+        $this->assertSame([['country_id' => ['eq' => 'US'], 'code' => ['eq' => 'TX']]], $this->regionFilters);
+        $this->assertSame(57, $this->addressData['regionId']);
+    }
+
+    public function testIgnoresWhitespaceOnlyOptions(): void
+    {
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer());
+        $this->regionCollectionFactory->expects($this->never())->method('create');
+        $this->expectAddressToBeSaved();
+
+        $statusCode = $this->createCommandTester()->execute([
+            '--customer_id' => '42',
+            '--country' => 'NL',
+            '--street' => "  \t ",
+            '--company' => ' ',
+            '--region' => ' ',
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $statusCode);
+        $this->assertSame([], $this->addressData['street']);
+        $this->assertNull($this->addressData['company']);
+    }
+
+    public function testAcceptsMultibyteValueOfMaximumLength(): void
+    {
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer());
+        $this->expectAddressToBeSaved();
+
+        $city = str_repeat('ü', 255);
+        $statusCode = $this->createCommandTester()->execute([
+            '--customer_id' => '42',
+            '--country' => 'NL',
+            '--city' => $city,
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $statusCode);
+        $this->assertSame($city, $this->addressData['city']);
+    }
+
+    public function testRejectsMultibyteValueAboveMaximumLength(): void
+    {
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer());
+        $this->addressRepository->expects($this->never())->method('save');
+        $this->setAddressFactory();
+
+        $commandTester = $this->createCommandTester();
+        $statusCode = $commandTester->execute([
+            '--customer_id' => '42',
+            '--country' => 'NL',
+            '--city' => str_repeat('ü', 256),
+        ]);
+
+        $this->assertSame(Command::FAILURE, $statusCode);
+        $this->assertStringContainsString('Option --city must not be longer than 255', $commandTester->getDisplay());
+    }
+
+    public function testDoesNotCreateAddressForUnresolvedCustomer(): void
+    {
+        $this->customerRepository->method('getById')
+            ->willThrowException(NoSuchEntityException::singleField('customerId', 42));
+        $addressFactory = $this->createMock(AddressInterfaceFactory::class);
+        $addressFactory->expects($this->never())->method('create');
+        $this->addressFactory = $addressFactory;
+
+        $commandTester = $this->createCommandTester();
+
+        $this->assertSame(Command::FAILURE, $commandTester->execute(['--customer_id' => '42', '--country' => 'NL']));
+    }
+
+    public function testSetsOnlyDefaultShippingFlag(): void
+    {
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer());
+        $this->expectAddressToBeSaved();
+
+        $this->createCommandTester()->execute([
+            '--customer_id' => '42',
+            '--country' => 'NL',
+            '--default-shipping' => true,
+        ]);
+
+        $this->assertTrue($this->addressData['isDefaultShipping']);
+        $this->assertArrayNotHasKey('isDefaultBilling', $this->addressData);
     }
 
     public function testAddsAddressWithoutRegion(): void
@@ -421,7 +530,11 @@ final class AddAddressCommandTest extends TestCase
             $addressFactory ?? $this->createMock(AddressInterfaceFactory::class),
             $this->regionFactory,
             $this->regionCollectionFactory,
-            new CustomerResolver($this->customerRepository, $this->createStub(StoreManagerInterface::class)),
+            new CustomerResolver(
+                $this->customerRepository,
+                $this->createStub(StoreManagerInterface::class),
+                $this->createStub(Share::class)
+            ),
             new OutputSanitizer(),
             $this->state
         );

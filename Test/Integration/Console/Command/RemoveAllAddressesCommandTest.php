@@ -142,6 +142,26 @@ final class RemoveAllAddressesCommandTest extends TestCase
         );
     }
 
+    #[DataFixture(Customer::class, ['addresses' => [[], []]], 'customer')]
+    public function testRemovesAllAddressesAfterInteractiveConfirmation(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $this->assertNotEmpty($customer->getDefaultBilling());
+
+        $commandTester = $this->runCommand(
+            RemoveAllAddressesCommand::class,
+            ['--customer_id' => (string)$customer->getId()],
+            ['y']
+        );
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $this->assertCount(0, $this->getAddresses((int)$customer->getId()));
+
+        $customer = $this->reloadCustomer((int)$customer->getId());
+        $this->assertEmpty($customer->getDefaultBilling());
+        $this->assertEmpty($customer->getDefaultShipping());
+    }
+
     public function testFailsForUnknownCustomer(): void
     {
         $commandTester = $this->runCommand(RemoveAllAddressesCommand::class, [

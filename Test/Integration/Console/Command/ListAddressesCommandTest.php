@@ -83,6 +83,26 @@ final class ListAddressesCommandTest extends TestCase
         $this->assertStringContainsString('not both', $commandTester->getDisplay());
     }
 
+    #[DataFixture(Customer::class, ['addresses' => [['city' => 'Boston']]], 'customer')]
+    #[DataFixture(Customer::class, ['addresses' => [['city' => 'Springfield']]], 'other_customer')]
+    public function testDoesNotListAddressesOfOtherCustomer(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $otherCustomer = $this->getFixtureCustomer('other_customer');
+        $otherAddress = $this->getAddresses((int)$otherCustomer->getId())[0];
+
+        $commandTester = $this->runCommand(ListAddressesCommand::class, [
+            '--customer_email' => $customer->getEmail(),
+            '--website' => 'base',
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $display = $commandTester->getDisplay();
+        $this->assertStringContainsString('Boston', $display);
+        $this->assertStringNotContainsString('Springfield', $display);
+        $this->assertStringNotContainsString(implode(', ', $otherAddress->getStreet()), $display);
+    }
+
     public function testFailsForUnknownCustomer(): void
     {
         $commandTester = $this->runCommand(ListAddressesCommand::class, ['--customer_id' => '99999999']);

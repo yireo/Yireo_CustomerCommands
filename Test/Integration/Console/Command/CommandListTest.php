@@ -40,6 +40,19 @@ final class CommandListTest extends TestCase
     }
 
     /**
+     * @param class-string<Command> $className
+     */
+    #[DataProvider('commandProvider')]
+    public function testCommandCanBeCreated(string $itemName, string $className, string $commandName): void
+    {
+        $command = Bootstrap::getObjectManager()->create($className);
+
+        $this->assertSame($commandName, $command->getName());
+        $this->assertTrue($command->getDefinition()->hasOption('customer_id'));
+        $this->assertTrue($command->getDefinition()->hasOption('website'));
+    }
+
+    /**
      * @return array<string, array{class-string, string, string}>
      */
     public static function repositoryArgumentProvider(): array
@@ -47,10 +60,12 @@ final class CommandListTest extends TestCase
         $customerRepositoryProxy = 'Magento\\Customer\\Api\\CustomerRepositoryInterface\\Proxy';
         $addressRepositoryProxy = 'Magento\\Customer\\Api\\AddressRepositoryInterface\\Proxy';
         $storeManagerProxy = 'Magento\\Store\\Model\\StoreManagerInterface\\Proxy';
+        $shareConfigProxy = 'Magento\\Customer\\Model\\Config\\Share\\Proxy';
 
         return [
             'resolver customer' => [CustomerResolver::class, 'customerRepository', $customerRepositoryProxy],
             'resolver store' => [CustomerResolver::class, 'storeManager', $storeManagerProxy],
+            'resolver share config' => [CustomerResolver::class, 'shareConfig', $shareConfigProxy],
             'list address' => [ListAddressesCommand::class, 'addressRepository', $addressRepositoryProxy],
             'add address' => [AddAddressCommand::class, 'addressRepository', $addressRepositoryProxy],
             'remove address' => [RemoveAddressCommand::class, 'addressRepository', $addressRepositoryProxy],

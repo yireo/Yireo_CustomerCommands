@@ -6,7 +6,10 @@ namespace Yireo\CustomerCommands\Test\Integration\Console\Command;
 
 use Magento\Customer\Test\Fixture\Customer;
 use Magento\Directory\Model\ResourceModel\Region\CollectionFactory as RegionCollectionFactory;
+use Magento\Store\Model\ScopeInterface;
+use Magento\TestFramework\Fixture\Config;
 use Magento\TestFramework\Fixture\DataFixture;
+use Magento\TestFramework\Fixture\DbIsolation;
 use Magento\TestFramework\Helper\Bootstrap;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
@@ -216,6 +219,106 @@ final class AddAddressCommandTest extends TestCase
         $this->assertCount(1, $this->getAddresses((int)$customer->getId()));
     }
 
+    #[DataFixture(Customer::class, as: 'customer')]
+    public function testAddsAddressWithRegionId(): void
+    {
+        $customer = $this->getFixtureCustomer();
+
+        $commandTester = $this->runCommand(AddAddressCommand::class, $this->getDutchAddressInput([
+            '--customer_id' => (string)$customer->getId(),
+            '--country' => 'US',
+            '--region' => (string)$this->getTexasRegionId(),
+        ]));
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $addresses = $this->getAddresses((int)$customer->getId());
+        $this->assertCount(1, $addresses);
+        $this->assertSame($this->getTexasRegionId(), (int)$addresses[0]->getRegionId());
+    }
+
+    #[DataFixture(Customer::class, as: 'customer')]
+    public function testAddsAddressWithRegionCode(): void
+    {
+        $customer = $this->getFixtureCustomer();
+
+        $commandTester = $this->runCommand(AddAddressCommand::class, $this->getDutchAddressInput([
+            '--customer_id' => (string)$customer->getId(),
+            '--country' => 'US',
+            '--region' => 'tx',
+        ]));
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $addresses = $this->getAddresses((int)$customer->getId());
+        $this->assertCount(1, $addresses);
+        $this->assertSame('TX', $addresses[0]->getRegion()->getRegionCode());
+    }
+
+    #[DataFixture(Customer::class, as: 'customer')]
+    public function testAddsAddressWithTrimmedCustomerEmail(): void
+    {
+        $customer = $this->getFixtureCustomer();
+
+        $commandTester = $this->runCommand(AddAddressCommand::class, $this->getDutchAddressInput([
+            '--customer_email' => ' ' . $customer->getEmail() . ' ',
+        ]));
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $this->assertCount(1, $this->getAddresses((int)$customer->getId()));
+    }
+
+    #[DataFixture(Customer::class, ['addresses' => [[]]], 'customer')]
+    public function testSetsOnlyDefaultBillingWithFlag(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $oldDefaultShipping = (string)$customer->getDefaultShipping();
+        $this->assertNotEmpty($oldDefaultShipping);
+
+        $commandTester = $this->runCommand(AddAddressCommand::class, $this->getDutchAddressInput([
+            '--customer_id' => (string)$customer->getId(),
+            '--default-billing' => true,
+        ]));
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+
+        $newAddressId = $this->getNewAddressId($commandTester->getDisplay());
+        $customer = $this->reloadCustomer((int)$customer->getId());
+        $this->assertSame((string)$newAddressId, (string)$customer->getDefaultBilling());
+        $this->assertSame($oldDefaultShipping, (string)$customer->getDefaultShipping());
+    }
+
+    #[Config('general/country/allow', 'NL', ScopeInterface::SCOPE_STORE, 'default')]
+    #[DataFixture(Customer::class, as: 'customer')]
+    public function testFailsForCountryThatIsNotAllowed(): void
+    {
+        $customer = $this->getFixtureCustomer();
+
+        $commandTester = $this->runCommand(AddAddressCommand::class, $this->getDutchAddressInput([
+            '--customer_id' => (string)$customer->getId(),
+            '--country' => 'DE',
+        ]));
+
+        $this->assertSame(Command::FAILURE, $commandTester->getStatusCode());
+        $this->assertStringContainsString('Error saving address:', $commandTester->getDisplay());
+        $this->assertCount(0, $this->getAddresses((int)$customer->getId()));
+    }
+
+    #[DbIsolation(false)]
+    #[DataFixture(Customer::class, as: 'customer')]
+    public function testUpdatesCustomerGridWithDefaultBillingAddress(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $this->reindexCustomerGrid();
+
+        $commandTester = $this->runCommand(AddAddressCommand::class, $this->getDutchAddressInput([
+            '--customer_id' => (string)$customer->getId(),
+            '--default-billing' => true,
+        ]));
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $gridRow = $this->getCustomerGridRow((int)$customer->getId());
+        $this->assertSame('Utrecht', $gridRow['billing_city']);
+        $this->assertSame('3511 AA', $gridRow['billing_postcode']);
+    }
+
     public function testFailsForUnknownCustomer(): void
     {
         $commandTester = $this->runCommand(AddAddressCommand::class, $this->getDutchAddressInput([
@@ -226,9 +329,28 @@ final class AddAddressCommandTest extends TestCase
         $this->assertStringContainsString('Unable to load customer', $commandTester->getDisplay());
     }
 
+    private function getTexasRegionId(): int
+    {
+        return (int)Bootstrap::getObjectManager()->create(RegionCollectionFactory::class)->create()
+            ->addFieldToFilter('country_id', ['eq' => 'US'])
+            ->addFieldToFilter('code', ['eq' => 'TX'])
+            ->getFirstItem()->getId();
+    }
+
+    private function getNewAddressId(string $display): int
+    {
+        $this->assertSame(
+            1,
+            preg_match('/Successfully added address \(ID: (\d+)\)/', $display, $match),
+            $display
+        );
+
+        return (int)($match[1] ?? 0);
+    }
+
     /**
-     * @param array<string, string|null> $input
-     * @return array<string, string|null>
+     * @param array<string, string|bool|null> $input
+     * @return array<string, string|bool|null>
      */
     private function getDutchAddressInput(array $input): array
     {

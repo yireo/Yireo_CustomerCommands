@@ -79,11 +79,18 @@ export function removeAddress(addressId: number) {
     expect(result.output).toContain(`Address with ID ${addressId} has been removed.`);
 }
 
-export function removeAllAddresses(email: string): string {
-    const result = runMagento(['customer:address:remove-all', '--customer_email=' + email, '--force']);
+export function removeAllAddresses(email: string, flags: string[] = ['force']): string {
+    const result = runMagento(['customer:address:remove-all', '--customer_email=' + email, ...flags.map(flag => '--' + flag)]);
     expect(result.status, result.output).toBe(0);
 
     return result.output;
+}
+
+export function listAddressIds(email: string): number[] {
+    const result = runMagento(['customer:address:list', '--customer_email=' + email]);
+    expect(result.status, result.output).toBe(0);
+
+    return [...result.output.matchAll(/^\|\s*(\d+)\s*\|/gm)].map(match => Number(match[1]));
 }
 
 /**
@@ -147,6 +154,9 @@ export const defaultBillingBox = (page: Page): Locator => page.locator('.box-add
 export const defaultShippingBox = (page: Page): Locator => page.locator('.box-address-shipping');
 
 export const additionalAddresses = (page: Page): Locator => page.locator('.block-addresses-list');
+
+export const editAddressLink = (page: Page, addressId: number): Locator =>
+    page.locator(`a[href*="/customer/address/edit/id/${addressId}/"]`);
 
 /**
  * Scenarios shared by the Luma and Hyva spec files, because both themes use the same CSS classes in the address book
@@ -212,5 +222,82 @@ export function defineAddressBookTests(theme: Theme) {
         await gotoAddressBook(page);
         await expect(page).toHaveURL(/\/customer\/address\/new\//);
         await expect(page.locator('body')).not.toContainText('1 Congress Avenue');
+    });
+
+    test('shows only the default billing address when added with the default billing flag only', async function ({page}) {
+        const email = await loginNewCustomer(page, theme);
+        addAddress(email, texasAddress, ['default-billing']);
+
+        await gotoAddressBook(page);
+
+        await expect(defaultBillingBox(page)).toContainText('1 Congress Avenue');
+        await expect(defaultShippingBox(page).filter({hasText: '1 Congress Avenue'})).toHaveCount(0);
+    });
+
+    test('shows the company, telephone and free text region of an added address', async function ({page}) {
+        const email = await loginNewCustomer(page, theme);
+        addAddress(email, {...dutchAddress, company: 'Yireo', region: 'Provincie Utrecht'}, ['default-billing', 'default-shipping']);
+
+        await gotoAddressBook(page);
+
+        const box = defaultBillingBox(page);
+        await expect(box).toContainText('Yireo');
+        await expect(box).toContainText('0301234567');
+        await expect(box).toContainText('Provincie Utrecht');
+    });
+
+    test('shows regions added by region code and by region ID', async function ({page}) {
+        const email = await loginNewCustomer(page, theme);
+        addAddress(email, {...texasAddress, region: 'TX'}, ['default-billing']);
+        addAddress(email, {...texasAddress, street: '2 Congress Avenue', region: '57'}, ['default-shipping']);
+
+        await gotoAddressBook(page);
+
+        await expect(defaultBillingBox(page)).toContainText('1 Congress Avenue');
+        await expect(defaultBillingBox(page)).toContainText('Texas');
+        await expect(defaultShippingBox(page)).toContainText('2 Congress Avenue');
+        await expect(defaultShippingBox(page)).toContainText('Texas');
+    });
+
+    test('no longer shows a removed default address as default address', async function ({page}) {
+        const email = await loginNewCustomer(page, theme);
+        const defaultAddressId = addAddress(email, texasAddress, ['default-billing', 'default-shipping']);
+        addAddress(email, dutchAddress);
+
+        removeAddress(defaultAddressId);
+
+        await gotoAddressBook(page);
+        await expect(defaultBillingBox(page).filter({hasText: '1 Congress Avenue'})).toHaveCount(0);
+        await expect(defaultShippingBox(page).filter({hasText: '1 Congress Avenue'})).toHaveCount(0);
+        await expect(additionalAddresses(page)).toContainText('Dorpsstraat 5');
+    });
+
+    test('keeps all addresses after a dry run of removing all addresses', async function ({page}) {
+        const email = await loginNewCustomer(page, theme);
+        addAddress(email, texasAddress, ['default-billing', 'default-shipping']);
+        addAddress(email, dutchAddress);
+
+        const output = removeAllAddresses(email, ['dry-run']);
+        expect(output).toMatch(/Dry run: Would remove 2 address\(es\)/);
+
+        await gotoAddressBook(page);
+        await expect(page).toHaveURL(/\/customer\/address\/?$/);
+        await expect(defaultBillingBox(page)).toContainText('1 Congress Avenue');
+        await expect(additionalAddresses(page)).toContainText('Dorpsstraat 5');
+    });
+
+    test('lists the same addresses as shown in the address book', async function ({page}) {
+        const email = await loginNewCustomer(page, theme);
+        const addressIds = [
+            addAddress(email, texasAddress, ['default-billing', 'default-shipping']),
+            addAddress(email, dutchAddress),
+        ];
+
+        expect(listAddressIds(email).sort()).toEqual([...addressIds].sort());
+
+        await gotoAddressBook(page);
+        for (const addressId of addressIds) {
+            await expect(editAddressLink(page, addressId).first()).toBeAttached();
+        }
     });
 }

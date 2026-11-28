@@ -8,6 +8,7 @@ use Magento\Customer\Api\AddressRepositoryInterface;
 use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\AddressInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
+use Magento\Customer\Model\Config\Share;
 use Magento\Framework\App\State;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
@@ -168,6 +169,63 @@ final class RemoveAddressCommandTest extends TestCase
         $this->assertStringNotContainsString("\x1b", $commandTester->getDisplay());
     }
 
+    public function testRejectsWebsiteWithoutCustomer(): void
+    {
+        $this->addressRepository->expects($this->never())->method('getById');
+        $this->addressRepository->expects($this->never())->method('deleteById');
+
+        $commandTester = $this->createCommandTester();
+        $statusCode = $commandTester->execute(['address_id' => '12', '--website' => 'base', '--force' => true]);
+
+        $this->assertSame(Command::FAILURE, $statusCode);
+        $this->assertStringContainsString(
+            'Option --website requires --customer_id or --customer_email',
+            $commandTester->getDisplay()
+        );
+    }
+
+    public function testFailsForUnknownCustomerOfExistingAddress(): void
+    {
+        $this->setAddress(12, 42);
+        $this->customerRepository->method('getById')
+            ->willThrowException(NoSuchEntityException::singleField('customerId', 999));
+        $this->addressRepository->expects($this->never())->method('deleteById');
+
+        $commandTester = $this->createCommandTester();
+        $statusCode = $commandTester->execute(['address_id' => '12', '--customer_id' => '999', '--force' => true]);
+
+        $this->assertSame(Command::FAILURE, $statusCode);
+        $this->assertStringContainsString('An error occurred: Unable to load customer', $commandTester->getDisplay());
+    }
+
+    public function testSummarySkipsEmptyAddressParts(): void
+    {
+        $this->setAddress(12, 42, [], null, 'NL');
+
+        $commandTester = $this->createCommandTester();
+        $commandTester->setInputs(['n']);
+        $commandTester->execute(['address_id' => '12']);
+
+        $this->assertStringContainsString(
+            'Remove address with ID 12 (NL) of customer ID 42? [y/N]',
+            $commandTester->getDisplay()
+        );
+    }
+
+    public function testEscapesAddressDataInQuestion(): void
+    {
+        $this->setAddress(12, 42, ["<href=https://evil.test>Click</>\x1b[2J"], 'Austin', 'US');
+
+        $commandTester = $this->createCommandTester();
+        $commandTester->setInputs(['n']);
+        $commandTester->execute(['address_id' => '12'], ['decorated' => true]);
+
+        $display = $commandTester->getDisplay();
+        $this->assertStringContainsString('(<href=https://evil.test>Click</>, Austin, US)', $display);
+        $this->assertStringNotContainsString("\x1b[2J", $display);
+        $this->assertStringNotContainsString("\x1b]8;", $display);
+    }
+
     public function testRequiresAddressIdArgument(): void
     {
         $this->expectException(RuntimeException::class);
@@ -179,7 +237,11 @@ final class RemoveAddressCommandTest extends TestCase
     {
         return new RemoveAddressCommand(
             $this->addressRepository,
-            new CustomerResolver($this->customerRepository, $this->createStub(StoreManagerInterface::class)),
+            new CustomerResolver(
+                $this->customerRepository,
+                $this->createStub(StoreManagerInterface::class),
+                $this->createStub(Share::class)
+            ),
             new RemovalConfirmation(),
             new OutputSanitizer(),
             $this->state
@@ -191,14 +253,22 @@ final class RemoveAddressCommandTest extends TestCase
         return new CommandTester($this->createCommand());
     }
 
-    private function setAddress(int $addressId, int $customerId): void
-    {
+    /**
+     * @param string[] $street
+     */
+    private function setAddress(
+        int $addressId,
+        int $customerId,
+        array $street = ['Main Street 1'],
+        ?string $city = 'Austin',
+        string $countryId = 'US'
+    ): void {
         $address = $this->createStub(AddressInterface::class);
         $address->method('getId')->willReturn($addressId);
         $address->method('getCustomerId')->willReturn($customerId);
-        $address->method('getStreet')->willReturn(['Main Street 1']);
-        $address->method('getCity')->willReturn('Austin');
-        $address->method('getCountryId')->willReturn('US');
+        $address->method('getStreet')->willReturn($street);
+        $address->method('getCity')->willReturn($city);
+        $address->method('getCountryId')->willReturn($countryId);
         $this->addressRepository->method('getById')->with($addressId)->willReturn($address);
     }
 

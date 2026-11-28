@@ -9,10 +9,12 @@ use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\AddressInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
 use Magento\Customer\Model\AddressRegistry;
+use Magento\Customer\Model\Customer;
 use Magento\Customer\Model\CustomerRegistry;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Framework\Indexer\IndexerRegistry;
 use Magento\TestFramework\Fixture\DataFixtureStorageManager;
 use Magento\TestFramework\Helper\Bootstrap;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -83,6 +85,30 @@ trait CustomerAddressTrait
             ['entity_id = ?' => $addressId]
         );
         Bootstrap::getObjectManager()->get(AddressRegistry::class)->remove($addressId);
+    }
+
+    private function reindexCustomerGrid(): void
+    {
+        $indexer = Bootstrap::getObjectManager()->get(IndexerRegistry::class)->get(Customer::CUSTOMER_GRID_INDEXER_ID);
+        if ($indexer->isScheduled()) {
+            $this->markTestSkipped('Customer grid indexer is set to "Update by schedule"');
+        }
+
+        $indexer->reindexAll();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function getCustomerGridRow(int $customerId): array
+    {
+        $resourceConnection = Bootstrap::getObjectManager()->get(ResourceConnection::class);
+        $connection = $resourceConnection->getConnection();
+        $select = $connection->select()
+            ->from($resourceConnection->getTableName('customer_grid_flat'))
+            ->where('entity_id = ?', $customerId);
+
+        return (array)$connection->fetchRow($select);
     }
 
     private function getCustomerRepository(): CustomerRepositoryInterface

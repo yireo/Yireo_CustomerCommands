@@ -9,6 +9,7 @@ use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\AddressInterface;
 use Magento\Customer\Api\Data\AddressSearchResultsInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
+use Magento\Customer\Model\Config\Share;
 use Magento\Framework\Api\SearchCriteria;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\App\State;
@@ -209,6 +210,41 @@ final class RemoveAllAddressesCommandTest extends TestCase
         $this->assertStringContainsString('Failed to remove 1 address(es).', $display);
     }
 
+    public function testFailsWhenAllDeletesFail(): void
+    {
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer(42));
+        $this->setAddresses([$this->createAddress(11), $this->createAddress(12)]);
+        $this->addressRepository->expects($this->exactly(2))->method('delete')
+            ->willThrowException(new LocalizedException(new Phrase('Locked')));
+
+        $commandTester = $this->createCommandTester();
+
+        $this->assertSame(Command::FAILURE, $commandTester->execute(['--customer_id' => '42', '--force' => true]));
+        $display = $commandTester->getDisplay();
+        $this->assertStringContainsString('Could not delete address ID 11: Locked', $display);
+        $this->assertStringContainsString('Could not delete address ID 12: Locked', $display);
+        $this->assertStringContainsString('Successfully removed 0 address(es) for customer ID 42.', $display);
+        $this->assertStringContainsString('Failed to remove 2 address(es).', $display);
+    }
+
+    public function testEscapesCustomerEmailInDryRun(): void
+    {
+        $customer = $this->createStub(CustomerInterface::class);
+        $customer->method('getId')->willReturn(42);
+        $customer->method('getEmail')->willReturn("<href=https://evil.test>x</>\x1b[2J@example.com");
+        $this->customerRepository->method('getById')->willReturn($customer);
+        $this->setAddresses([$this->createAddress(11)]);
+        $this->addressRepository->expects($this->never())->method('delete');
+
+        $commandTester = $this->createCommandTester();
+        $commandTester->execute(['--customer_id' => '42', '--dry-run' => true], ['decorated' => true]);
+
+        $display = $commandTester->getDisplay();
+        $this->assertStringContainsString('of customer <href=https://evil.test>x</>@example.com (ID 42)', $display);
+        $this->assertStringNotContainsString("\x1b[2J", $display);
+        $this->assertStringNotContainsString("\x1b]8;", $display);
+    }
+
     public function testReportsCustomerIdWhenLoadedByEmail(): void
     {
         $this->customerRepository->expects($this->once())->method('get')->with('jane@example.com')
@@ -231,7 +267,11 @@ final class RemoveAllAddressesCommandTest extends TestCase
         return new RemoveAllAddressesCommand(
             $this->addressRepository,
             $this->searchCriteriaBuilder,
-            new CustomerResolver($this->customerRepository, $this->createStub(StoreManagerInterface::class)),
+            new CustomerResolver(
+                $this->customerRepository,
+                $this->createStub(StoreManagerInterface::class),
+                $this->createStub(Share::class)
+            ),
             new RemovalConfirmation(),
             new OutputSanitizer(),
             $this->state

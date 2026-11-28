@@ -5,6 +5,7 @@ namespace Yireo\CustomerCommands\Test\Unit\Console;
 
 use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
+use Magento\Customer\Model\Config\Share;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Api\Data\WebsiteInterface;
@@ -21,11 +22,14 @@ final class CustomerResolverTest extends TestCase
 {
     private CustomerRepositoryInterface&MockObject $customerRepository;
     private StoreManagerInterface&MockObject $storeManager;
+    private Share&MockObject $shareConfig;
 
     protected function setUp(): void
     {
         $this->customerRepository = $this->createMock(CustomerRepositoryInterface::class);
         $this->storeManager = $this->createMock(StoreManagerInterface::class);
+        $this->shareConfig = $this->createMock(Share::class);
+        $this->shareConfig->method('isWebsiteScope')->willReturn(true);
     }
 
     public function testAddsOptions(): void
@@ -173,9 +177,84 @@ final class CustomerResolverTest extends TestCase
         $this->assertTrue($resolver->hasCustomerInput($this->createInput(['--customer_email' => 'a@example.com'])));
     }
 
+    public function testHasNoCustomerInputWithOnlyWebsite(): void
+    {
+        $resolver = $this->createResolver();
+        $input = $this->createInput(['--website' => 'base']);
+
+        $this->assertFalse($resolver->hasCustomerInput($input));
+        $this->assertTrue($resolver->hasWebsiteInput($input));
+    }
+
+    public function testHasWebsiteInput(): void
+    {
+        $resolver = $this->createResolver();
+
+        $this->assertFalse($resolver->hasWebsiteInput($this->createInput([])));
+        $this->assertFalse($resolver->hasWebsiteInput($this->createInput(['--website' => ' '])));
+        $this->assertTrue($resolver->hasWebsiteInput($this->createInput(['--website' => '1'])));
+    }
+
+    public function testPassesNumericWebsiteIdToStoreManager(): void
+    {
+        $this->storeManager->expects($this->once())->method('getWebsite')->with('1')
+            ->willReturn($this->createWebsite(1));
+        $this->customerRepository->method('getById')->willReturn($this->createCustomer(42, 1));
+
+        $this->createResolver()->resolve($this->createInput(['--customer_id' => '42', '--website' => ' 1 ']));
+    }
+
+    public function testTrimsCustomerId(): void
+    {
+        $customer = $this->createCustomer(42, 1);
+        $this->customerRepository->expects($this->once())->method('getById')->with(42)->willReturn($customer);
+
+        $this->assertSame($customer, $this->createResolver()->resolve($this->createInput(['--customer_id' => " 42\t"])));
+    }
+
+    public function testTrimsCustomerEmail(): void
+    {
+        $customer = $this->createCustomer(7, 1);
+        $this->customerRepository->expects($this->once())->method('get')->with('jane@example.com', null)
+            ->willReturn($customer);
+
+        $resolved = $this->createResolver()->resolve($this->createInput(['--customer_email' => ' jane@example.com ']));
+
+        $this->assertSame($customer, $resolved);
+    }
+
+    public function testFailsWhenCustomerEmailBelongsToOtherWebsite(): void
+    {
+        $this->storeManager->method('getWebsite')->willReturn($this->createWebsite(2));
+        $this->customerRepository->method('get')->willReturn($this->createCustomer(7, 1));
+        $this->expectExceptionMessage('Unable to load customer');
+
+        $this->createResolver()->resolve($this->createInput([
+            '--customer_email' => 'jane@example.com',
+            '--website' => '2',
+        ]));
+    }
+
+    public function testIgnoresWebsiteMismatchInGlobalScope(): void
+    {
+        $this->shareConfig = $this->createMock(Share::class);
+        $this->shareConfig->method('isWebsiteScope')->willReturn(false);
+        $customer = $this->createCustomer(7, 1);
+        $this->storeManager->method('getWebsite')->willReturn($this->createWebsite(2));
+        $this->customerRepository->expects($this->once())->method('get')->with('jane@example.com', 2)
+            ->willReturn($customer);
+
+        $resolved = $this->createResolver()->resolve($this->createInput([
+            '--customer_email' => 'jane@example.com',
+            '--website' => '2',
+        ]));
+
+        $this->assertSame($customer, $resolved);
+    }
+
     private function createResolver(): CustomerResolver
     {
-        return new CustomerResolver($this->customerRepository, $this->storeManager);
+        return new CustomerResolver($this->customerRepository, $this->storeManager, $this->shareConfig);
     }
 
     /**

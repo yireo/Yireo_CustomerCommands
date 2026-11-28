@@ -6,6 +6,7 @@ namespace Yireo\CustomerCommands\Test\Integration\Console\Command;
 
 use Magento\Customer\Test\Fixture\Customer;
 use Magento\TestFramework\Fixture\DataFixture;
+use Magento\TestFramework\Fixture\DbIsolation;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Yireo\CustomerCommands\Console\Command\RemoveAddressCommand;
@@ -112,6 +113,76 @@ final class RemoveAddressCommandTest extends TestCase
         $this->assertSame(Command::FAILURE, $commandTester->getStatusCode());
         $this->assertStringContainsString('Invalid address ID', $commandTester->getDisplay());
         $this->assertTrue($this->addressExists($addressId));
+    }
+
+    #[DataFixture(Customer::class, ['addresses' => [[]]], 'customer')]
+    public function testRejectsWebsiteWithoutCustomer(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $addressId = (int)$this->getAddresses((int)$customer->getId())[0]->getId();
+
+        $commandTester = $this->runCommand(RemoveAddressCommand::class, [
+            'address_id' => (string)$addressId,
+            '--website' => 'base',
+            '--force' => true,
+        ]);
+
+        $this->assertSame(Command::FAILURE, $commandTester->getStatusCode());
+        $this->assertStringContainsString(
+            'Option --website requires --customer_id or --customer_email',
+            $commandTester->getDisplay()
+        );
+        $this->assertTrue($this->addressExists($addressId));
+    }
+
+    #[DataFixture(Customer::class, ['addresses' => [[]]], 'customer')]
+    public function testKeepsAddressWhenDeclined(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $addressId = (int)$this->getAddresses((int)$customer->getId())[0]->getId();
+
+        $commandTester = $this->runCommand(RemoveAddressCommand::class, ['address_id' => (string)$addressId], ['n']);
+
+        $this->assertSame(Command::FAILURE, $commandTester->getStatusCode());
+        $this->assertStringContainsString('Aborted: Nothing was removed', $commandTester->getDisplay());
+        $this->assertTrue($this->addressExists($addressId));
+    }
+
+    #[DataFixture(Customer::class, ['addresses' => [[]]], 'customer')]
+    public function testClearsDefaultAddressesOfCustomer(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $addressId = (int)$this->getAddresses((int)$customer->getId())[0]->getId();
+        $this->assertSame((string)$addressId, (string)$customer->getDefaultBilling());
+        $this->assertSame((string)$addressId, (string)$customer->getDefaultShipping());
+
+        $commandTester = $this->runCommand(RemoveAddressCommand::class, [
+            'address_id' => (string)$addressId,
+            '--force' => true,
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $customer = $this->reloadCustomer((int)$customer->getId());
+        $this->assertEmpty($customer->getDefaultBilling());
+        $this->assertEmpty($customer->getDefaultShipping());
+    }
+
+    #[DbIsolation(false)]
+    #[DataFixture(Customer::class, ['addresses' => [['city' => 'Springfield']]], 'customer')]
+    public function testRemovesBillingAddressFromCustomerGrid(): void
+    {
+        $customer = $this->getFixtureCustomer();
+        $addressId = (int)$this->getAddresses((int)$customer->getId())[0]->getId();
+        $this->reindexCustomerGrid();
+        $this->assertSame('Springfield', $this->getCustomerGridRow((int)$customer->getId())['billing_city']);
+
+        $commandTester = $this->runCommand(RemoveAddressCommand::class, [
+            'address_id' => (string)$addressId,
+            '--force' => true,
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode(), $commandTester->getDisplay());
+        $this->assertEmpty($this->getCustomerGridRow((int)$customer->getId())['billing_city']);
     }
 
     public function testFailsForUnknownAddress(): void
