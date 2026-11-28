@@ -61,6 +61,11 @@ class RemoveAddressCommand extends Command
             return Command::FAILURE;
         }
 
+        if ($this->customerResolver->hasWebsiteInput($input) && !$this->customerResolver->hasCustomerInput($input)) {
+            $output->writeln('<error>Option --website requires --customer_id or --customer_email</error>');
+            return Command::FAILURE;
+        }
+
         try {
             $address = $this->addressRepository->getById($addressId);
 
