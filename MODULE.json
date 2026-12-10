@@ -26,8 +26,8 @@
     "components": [],
     "config": [],
     "tests": {
-        "unit": 76,
-        "integration": 35,
+        "unit": 99,
+        "integration": 52,
         "functional": 0
     },
     "phpcs_severity": "7",
