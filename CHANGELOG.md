@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 10 December 2026
+### Added
+- `customer:address:add` accepts a region code (e.g. `TX`) for `--region`
+
+### Fixed
+- Customer ID and email input is trimmed before validation
+- With global account sharing, looking up a customer via `--website` no longer fails when the customer was created in another website
+- `customer:address:remove` rejects `--website` when no customer ID or email is given
+
 ## [2.0.0] - 25 November 2026
 ### Added
 - Confirmation prompt for `customer:address:remove` and `customer:address:remove-all`, with a `--force` option to skip it
